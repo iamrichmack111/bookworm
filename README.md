@@ -1,181 +1,82 @@
-Got it 👍 — I’ll update the `README.md` so it has your handle (`richmack111`) instead of the placeholder. Here’s the revised version:
+# Bookworm v0.3
 
----
+Bookworm analyzes a text as language **and** as a predicted spoken signal. It extracts content words, questions, vocabulary candidates, pronunciation-derived vowel/formant statistics, estimated reading cadence, and an optional stereo MP3 sonification.
 
-# 📚 Bookworm
+## What v0.3 does
 
-**Advanced Text + Phonetic Analyzer**
+- Top meaningful content words using a stable English stopword filter.
+- Vocabulary lists: long repeated words and long singular (hapax) words; default minimum length is 8 letters.
+- Every deduplicated sentence ending in `?` is available in JSON output.
+- CMU Pronouncing Dictionary lookup coverage and pronunciation-derived F1/F2/F3 centroids.
+- Estimated word, syllable and primary-stress rates at a configurable reading speed.
+- Numerical comparison of the syllable rate with conventional EEG band labels.
+- Stereo sonification: F1 centroid = carrier; primary-stress rate = binaural frequency difference; syllable rate = amplitude modulation.
+- Final audio export as MP3 through ffmpeg.
 
-Bookworm is a command-line tool written in **Go** that lets you analyze **text files** 📄 and **PDF documents** 📑 for:
+## Important interpretation
 
-* 🔹 **Unigrams, bigrams, trigrams** (or larger n-grams)
-* 🔹 **Top frequency words/phrases**
-* 🔹 **Questions** (sentences ending in `?`)
-* 🔹 **Strongest sentences** ranked by **phonetic energy**
-* 🔹 **Proper nouns** that are **not** sentence-initial
-* 🔹 **Phonetic formant analysis** (F1/F2/F3 for vowels)
-* 🔹 Mapping **formants → musical notes** at **A=432 Hz** and **A=444 Hz** tunings
+Bookworm's formants are **predictions from dictionary pronunciations and reference vowel values**, not measurements of the reader's voice. A 5 Hz linguistic rhythm being numerically in the theta range does not establish that reading or listening causes theta EEG activity. Likewise, binaural beats are a real psychoacoustic phenomenon, but evidence that they reliably entrain brain oscillations is inconsistent. Bookworm therefore calls these values *correspondences* and treats its audio as a document-derived sonification, not a medical or neurological intervention.
 
----
+18–19 Hz may be discussed as an infrasound reference in documentation, but Bookworm does not inject a fixed 18/19 Hz stimulus or attempt high-SPL infrasound reproduction.
 
-## 🔧 Installation
+## Install
 
-### 1. Clone and build
-
-```bash
-git clone https://github.com/richmack111/bookworm.git
-cd bookworm
-go mod tidy
-go build -o bookworm main.go
-```
-
-### 2. Run
+Requirements: Python 3.9+, `ffmpeg` for MP3 export, and the Python `cmudict` package.
 
 ```bash
-./bookworm --help
+cd bookworm-v0.3
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 ```
 
----
+macOS with Homebrew: `brew install ffmpeg`. Debian/Ubuntu/Pop!_OS: `sudo apt install ffmpeg`.
 
-## 🚀 Usage
-
-### Analyze a text file
+## Use
 
 ```bash
-./bookworm --text notes.txt --ngrams 3 --top 15
+./bookworm-v03 pg20239.txt --top 20 --wpm 150
+./bookworm-v03 pg20239.txt --audio --seconds 30
+./bookworm-v03 pg20239.txt --audio --mp3 analysis.mp3
+./bookworm-v03 pg20239.txt --vocab-min-length 10 --json > analysis.json
 ```
 
-### Analyze a PDF (8 workers, bigrams only)
+The default MP3 name is `<source>-bookworm.mp3`.
 
-```bash
-./bookworm --pdf manual.pdf --workers 8 --ngrams 2 --top 25
-```
+## Analysis model
 
-### Disable stopword filtering
+For each recognized token, Bookworm uses the first CMUdict pronunciation. Stress-marked phonemes estimate syllable count and primary-stress count. Reference vowel formants are duration-weighted into document-level centroids. At an assumed `WPM`, estimated duration is `words / WPM × 60`; cadence rates are counts divided by that duration.
 
-```bash
-./bookworm --text book.txt --no-stopwords=false
-```
+The stereo generator uses:
 
-### Export JSON or CSV
+- left = `F1 carrier`
+- right = `F1 carrier + stress rate`
+- binaural difference = `stress rate`
+- amplitude envelope = `syllable rate`
 
-```bash
-./bookworm --pdf research.pdf --output json > results.json
-./bookworm --text corpus.txt --output csv > results.csv
-```
+This means the output is reproducibly derived from the analyzed text plus the selected WPM assumption.
 
-### Disable color output
+## Vocabulary
 
-```bash
-./bookworm --text notes.txt --no-color
-```
+Repeated long words are useful for identifying recurring technical vocabulary. Singular long words identify uncommon/hapax vocabulary. Use `--vocab-min-length N` to change the threshold. JSON output contains the complete lists rather than only a terminal summary.
 
----
+## Questions
 
-## 🎨 Features & Flags
+Bookworm preserves the first occurrence of each unique sentence ending in a question mark. JSON output exposes the complete `questions` array for study guides, retrieval pipelines, or later question classification.
 
-| Flag             | Description                                                  |
-| ---------------- | ------------------------------------------------------------ |
-| `--text FILE`    | Input plain text file                                        |
-| `--pdf FILE`     | Input PDF file                                               |
-| `--workers N`    | Number of PDF workers (default = CPU cores)                  |
-| `--ngrams N`     | Max n-gram size (1 = words, 2 = bigrams, 3 = trigrams, etc.) |
-| `--top N`        | Number of top results to display (default = 20)              |
-| `--no-stopwords` | Remove stopwords (default = true)                            |
-| `--no-color`     | Disable ANSI color output                                    |
-| `--output fmt`   | Output format: `text` (default), `json`, or `csv`            |
+## Files
 
----
+- `bookworm_py/analyze.py` — v0.3 Python analysis engine
+- `bookworm-v03` — launcher
+- `docs/SOUNDS.md` — detailed sound/frequency interpretation
+- `man1/bookworm.1` — manual page
+- `requirements.txt` — Python dependency
+- existing Go sources — retained from the earlier Bookworm implementation
 
-## 📊 Example Output (Text Mode)
+## Safety
 
-```
-📄 Source: notes.txt
-📝 Sentences: 120
-🔤 Words: 4,352
+Keep playback at comfortable listening levels. Bookworm does not need high volume to demonstrate stereo beating or amplitude modulation. Do not treat generated audio as a treatment for sleep, anxiety, cognition, pain, or any neurological condition.
 
-🔥 Top 2-grams:
-  1) grand lodge — 45
-  2) free mason — 31
+## Research note
 
-❓ Questions:
-  1) What is the nature of the Lodge?
-
-💪 Top 10 Strongest Sentences:
-  1) [14] The Grand Master spoke in thunderous tones...
-  2) [12] Strength and wisdom shall endure...
-
-🔠 Proper Nouns (not sentence-initial):
-  Solomon — 42
-  Athens — 31
-
-🎶 Phonetic Notes (sample top words):
-Word: strength (score=8)
-  Vowel [e]: F1=500Hz (B4/C5), F2=2000Hz (B6/C7), F3=2500Hz (E7/F7)
-```
-
----
-
-## 🔊 About Formants
-
-Formants are the **resonant frequencies of the vocal tract** that shape vowel sounds.
-Each vowel has typical frequency bands (F1, F2, F3):
-
-| Vowel          | F1 (Hz) | F2 (Hz) | F3 (Hz) |
-| -------------- | ------- | ------- | ------- |
-| **i** (see)    | 300     | 2400    | 3000    |
-| **u** (food)   | 350     | 900     | 2200    |
-| **a** (father) | 700     | 1100    | 2500    |
-| **æ** (cat)    | 700     | 1700    | 2500    |
-| **ɔ** (law)    | 500     | 900     | 2200    |
-| **e** (bed)    | 500     | 2000    | 2500    |
-| **o** (go)     | 400     | 800     | 2200    |
-
-Bookworm maps these **formants** to their **nearest musical note** at two tunings:
-
-* 🎵 **A = 432 Hz** (so-called "natural tuning")
-* 🎵 **A = 444 Hz** (used in some alternative tunings)
-
-This lets you see words not only as **linguistic units** but also as **musical objects**.
-
----
-
-## 🧪 JSON Output Example
-
-```json
-{
-  "ngrams": {
-    "grand lodge": 45,
-    "free mason": 31
-  },
-  "sentenceCnt": 120,
-  "wordCnt": 4352,
-  "questions": [
-    "What is the nature of the Lodge?"
-  ],
-  "strongSents": [
-    {"text": "The Grand Master spoke in thunderous tones...", "score": 14}
-  ],
-  "properNouns": {
-    "Solomon": 42,
-    "Athens": 31
-  }
-}
-```
-
----
-
-## 📑 Roadmap
-
-* [ ] Add OCR fallback for scanned PDFs (via Tesseract)
-* [ ] Add sentiment analysis
-* [ ] Add word cloud generator
-
----
-
-## 📜 License
-
-MIT License © 2025 **richmack111**
-
----
-
+A 2023 systematic review of binaural-beat EEG studies found inconsistent entrainment evidence: five studies supported the hypothesis, eight contradicted it, and one was mixed. See `docs/SOUNDS.md` for the research URL and interpretation.

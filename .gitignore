@@ -1,0 +1,8 @@
+
+# Bookworm generated/research artifacts
+corpus25/
+*.mp3
+bookworm-v03
+fingerprints/validation/
+__pycache__/
+*.pyc

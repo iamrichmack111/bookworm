@@ -1,0 +1,12 @@
+BOOKWORM v0.3 PACKAGE
+=====================
+Text + vocabulary + question extraction + predicted phonetic/cadence analysis + MP3 sonification.
+
+Quick start:
+  python3 -m venv .venv
+  source .venv/bin/activate
+  python3 -m pip install -r requirements.txt
+  ./bookworm-v03 pg20239.txt --audio
+
+Read README.md first. Detailed acoustic interpretation is in docs/SOUNDS.md.
+The man page source is man1/bookworm.1; view with: man ./man1/bookworm.1

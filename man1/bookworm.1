@@ -1,0 +1,49 @@
+.TH BOOKWORM 1 "August 2026" "Bookworm 0.3" "User Commands"
+.SH NAME
+bookworm \- text, vocabulary, phonetic, cadence and document-sonification analyzer
+.SH SYNOPSIS
+.B bookworm-v03
+.I FILE
+.RI [ options ]
+.SH DESCRIPTION
+Bookworm extracts content vocabulary and questions, models pronunciation with CMUdict, estimates document-level vowel formant centroids and projected reading cadence, and can create a stereo MP3 sonification.
+.SH OPTIONS
+.TP
+.BI --top " N"
+Number of content words shown. Default 20.
+.TP
+.BI --wpm " N"
+Assumed reading rate in words per minute. Default 150.
+.TP
+.BI --vocab-min-length " N"
+Minimum character length for repeated/singular vocabulary lists. Default 8.
+.TP
+.B --audio
+Generate MP3 audio using the default output name.
+.TP
+.BI --mp3 " FILE"
+Generate MP3 audio at FILE.
+.TP
+.BI --seconds " N"
+Generated audio duration. Default 10 seconds.
+.TP
+.B --json
+Emit machine-readable JSON including questions and vocabulary lists.
+.SH SONIFICATION
+The F1 centroid is used as the carrier. The estimated primary-stress cadence is used as the binaural left/right frequency difference. Estimated syllable cadence controls amplitude modulation. The signal is synthesized as stereo PCM and encoded once to MP3 using ffmpeg.
+.SH INTERPRETATION
+Formant estimates are dictionary/reference-model predictions, not measurements of a reader's voice. EEG-band names are numerical comparisons only. Bookworm does not claim that reading or listening induces a corresponding neural state.
+.SH FILES
+.I bookworm_py/analyze.py
+v0.3 analysis engine.
+.PP
+.I docs/SOUNDS.md
+Sound, frequency and research interpretation.
+.SH EXAMPLES
+.nf
+./bookworm-v03 book.txt --top 20
+./bookworm-v03 book.txt --audio --seconds 30
+./bookworm-v03 book.txt --json > analysis.json
+.fi
+.SH SEE ALSO
+ffmpeg(1), python3(1)

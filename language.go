@@ -19,7 +19,7 @@ import (
 )
 
 // ---------------- Colors ----------------
-const (
+var (
 	Reset   = "\033[0m"
 	Bold    = "\033[1m"
 	Red     = "\033[31m"
@@ -48,6 +48,16 @@ var stopwords = map[string]struct{}{
 	"of": {}, "in": {}, "to": {}, "for": {}, "on": {}, "with": {},
 	"as": {}, "by": {}, "at": {}, "from": {}, "that": {}, "this": {}, "these": {}, "those": {},
 	"not": {}, "so": {}, "will": {}, "if": {}, "there": {}, "when": {}, "all": {}, "may": {},
+	"which": {}, "who": {}, "whom": {}, "whose": {}, "what": {}, "where": {}, "why": {}, "how": {},
+	"their": {}, "them": {}, "themselves": {}, "our": {}, "ours": {}, "your": {}, "yours": {},
+	"my": {}, "mine": {}, "his": {}, "her": {}, "hers": {}, "its": {},
+	"have": {}, "has": {}, "had": {}, "do": {}, "does": {}, "did": {},
+	"should": {}, "would": {}, "could": {}, "can": {}, "might": {}, "must": {}, "shall": {},
+	"into": {}, "onto": {}, "over": {}, "under": {}, "out": {}, "up": {}, "down": {},
+	"about": {}, "after": {}, "before": {}, "between": {}, "through": {}, "during": {},
+	"than": {}, "then": {}, "also": {}, "other": {}, "another": {}, "own": {}, "same": {},
+	"such": {}, "only": {}, "very": {}, "more": {}, "most": {}, "some": {}, "any": {},
+	"however": {}, "like": {}, "because": {}, "each": {}, "different": {}, "chapter": {},
 }
 
 var filterStopwords bool
@@ -84,19 +94,47 @@ func freqToNote(f, ref float64) string {
 // ---------------- Helpers ----------------
 func cleanToken(token string) string {
 	token = strings.ToLower(token)
-	return strings.TrimFunc(token, func(r rune) bool {
+
+	token = strings.TrimFunc(token, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
 	})
+
+	if token == "" {
+		return ""
+	}
+
+	hasLetter := false
+	letterCount := 0
+
+	for _, r := range token {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+			letterCount++
+		}
+	}
+
+	// Drop pure-number tokens such as 1 or 42.
+	if !hasLetter {
+		return ""
+	}
+
+	// Drop isolated single letters, but preserve x11, f1, etc.
+	if letterCount == 1 && len([]rune(token)) == 1 {
+		return ""
+	}
+
+	return token
 }
+
 func isStopword(word string) bool {
 	_, found := stopwords[word]
 	return found
 }
 
-var sentenceSep = regexp.MustCompile(`(?m)([.!?])\s+`)
+var sentencePattern = regexp.MustCompile(`(?s)[^.!?]+[.!?]?`)
 
 func splitSentences(text string) []string {
-	parts := sentenceSep.Split(text, -1)
+	parts := sentencePattern.FindAllString(text, -1)
 	out := []string{}
 	for _, p := range parts {
 		t := strings.TrimSpace(p)
@@ -120,6 +158,43 @@ type partialResult struct {
 type scoredSentence struct {
 	text  string
 	score int
+}
+
+// MarshalJSON exposes analysis results while keeping the internal processing
+// structures lightweight and private.
+func (pr partialResult) MarshalJSON() ([]byte, error) {
+	type strongSentenceJSON struct {
+		Text  string `json:"text"`
+		Score int    `json:"score"`
+	}
+	strong := make([]strongSentenceJSON, 0, len(pr.strongSents))
+	for _, s := range pr.strongSents {
+		strong = append(strong, strongSentenceJSON{Text: s.text, Score: s.score})
+	}
+	sort.SliceStable(strong, func(i, j int) bool {
+		return strong[i].Score > strong[j].Score
+	})
+
+	unique := 0
+	for ng := range pr.ngrams {
+		if !strings.Contains(ng, " ") {
+			unique++
+		}
+	}
+	lexicalDiversity := 0.0
+	if pr.wordCnt > 0 {
+		lexicalDiversity = float64(unique) / float64(pr.wordCnt)
+	}
+	return json.Marshal(struct {
+		Ngrams           map[string]int       `json:"ngrams"`
+		SentenceCount    int                  `json:"sentence_count"`
+		WordCount        int                  `json:"word_count"`
+		UniqueWordCount  int                  `json:"unique_word_count"`
+		LexicalDiversity float64              `json:"lexical_diversity"`
+		Questions        []string             `json:"questions"`
+		StrongSentences  []strongSentenceJSON `json:"strong_sentences"`
+		ProperNouns      map[string]int       `json:"proper_nouns"`
+	}{pr.ngrams, pr.sentenceCnt, pr.wordCnt, unique, lexicalDiversity, pr.questions, strong, pr.properNouns})
 }
 
 // ---------------- Phonetic Scoring ----------------
@@ -188,7 +263,10 @@ func processTextChunk(text string, maxN int) partialResult {
 			cleaned = append(cleaned, c)
 
 			if idx > 0 && unicode.IsUpper(rune(w[0])) {
-				pr.properNouns[w]++
+				cleanProper := strings.Trim(w, ".,!?;:\"'()[]{}")
+				if cleanProper != "" {
+					pr.properNouns[cleanProper]++
+				}
 			}
 		}
 		pr.wordCnt += len(cleaned)
@@ -231,27 +309,61 @@ func processPDF(path string, workers, maxN int) (partialResult, error) {
 	}
 	defer f.Close()
 
+	type pageResult struct {
+		page   int
+		result partialResult
+		err    error
+	}
+
 	numPages := r.NumPage()
 	pageJobs := make(chan int, workers)
-	results := make(chan partialResult, workers)
+	results := make(chan pageResult, numPages)
+
 	var wg sync.WaitGroup
 
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
+
 		go func() {
 			defer wg.Done()
+
 			for p := range pageJobs {
 				page := r.Page(p)
+
 				if page.V.IsNull() {
 					continue
 				}
-				texts := page.Content().Text
-				var sb strings.Builder
-				for _, t := range texts {
-					sb.WriteString(t.S)
-					sb.WriteRune(' ')
+
+				rows, err := page.GetTextByRow()
+				if err != nil {
+					results <- pageResult{
+						page: p,
+						err:  fmt.Errorf("page %d: %w", p, err),
+					}
+					continue
 				}
-				results <- processTextChunk(sb.String(), maxN)
+
+				var parts []partialResult
+
+				for _, row := range rows {
+					for _, item := range row.Content {
+						text := strings.TrimSpace(item.S)
+						if text == "" {
+							continue
+						}
+
+						parts = append(parts, processTextChunk(text, maxN))
+					}
+				}
+
+				if len(parts) == 0 {
+					continue
+				}
+
+				results <- pageResult{
+					page:   p,
+					result: mergeResults(parts),
+				}
 			}
 		}()
 	}
@@ -260,15 +372,37 @@ func processPDF(path string, workers, maxN int) (partialResult, error) {
 		for p := 1; p <= numPages; p++ {
 			pageJobs <- p
 		}
+
 		close(pageJobs)
 		wg.Wait()
 		close(results)
 	}()
 
-	var parts []partialResult
-	for r := range results {
-		parts = append(parts, r)
+	var pages []pageResult
+
+	for result := range results {
+		if result.err != nil {
+			return partialResult{}, result.err
+		}
+		pages = append(pages, result)
 	}
+
+	if len(pages) == 0 {
+		return partialResult{}, fmt.Errorf(
+			"PDF contains no extractable text; it may be scanned or image-only",
+		)
+	}
+
+	sort.Slice(pages, func(i, j int) bool {
+		return pages[i].page < pages[j].page
+	})
+
+	parts := make([]partialResult, 0, len(pages))
+
+	for _, page := range pages {
+		parts = append(parts, page.result)
+	}
+
 	return mergeResults(parts), nil
 }
 
@@ -300,30 +434,59 @@ func report(res partialResult, topN, maxN int, source string) {
 	if outputFormat == "csv" {
 		w := csv.NewWriter(os.Stdout)
 		defer w.Flush()
+		_ = w.Write([]string{"ngram", "count"})
+		type csvKV struct {
+			Key string
+			Val int
+		}
+		rows := make([]csvKV, 0, len(res.ngrams))
 		for k, v := range res.ngrams {
-			w.Write([]string{k, fmt.Sprint(v)})
+			rows = append(rows, csvKV{k, v})
+		}
+		sort.Slice(rows, func(i, j int) bool {
+			if rows[i].Val == rows[j].Val {
+				return rows[i].Key < rows[j].Key
+			}
+			return rows[i].Val > rows[j].Val
+		})
+		for _, row := range rows {
+			_ = w.Write([]string{row.Key, fmt.Sprint(row.Val)})
 		}
 		return
 	}
 
 	// ASCII logo
 	asciiLogo := `
-` + Red + `
-   ██████╗  ██████╗  ██████╗ ██╗  ██╗██╗    ██╗ ██████╗ ███╗   ███╗
-  ██╔═══██╗██╔═══██╗██╔═══██╗██║ ██╔╝██║    ██║██╔═══██╗████╗ ████║
-  ██║   ██║██║   ██║██║   ██║█████╔╝ ██║ █╗ ██║██║   ██║██╔████╔██║
-  ██║   ██║██║   ██║██║   ██║██╔═██╗ ██║███╗██║██║   ██║██║╚██╔╝██║
-  ╚██████╔╝╚██████╔╝╚██████╔╝██║  ██╗╚███╔███╔╝╚██████╔╝██║ ╚═╝ ██║
-   ╚═════╝  ╚═════╝  ╚═════╝ ╚═╝  ╚═╝ ╚══╝╚══╝  ╚═════╝ ╚═╝     ╚═╝
-` + Reset
+██████╗  ██████╗  ██████╗ ██╗  ██╗██╗    ██╗ ██████╗ ██████╗ ███╗   ███╗
+██╔══██╗██╔═══██╗██╔═══██╗██║ ██╔╝██║    ██║██╔═══██╗██╔══██╗████╗ ████║
+██████╔╝██║   ██║██║   ██║█████╔╝ ██║ █╗ ██║██║   ██║██████╔╝██╔████╔██║
+██╔══██╗██║   ██║██║   ██║██╔═██╗ ██║███╗██║██║   ██║██╔══██╗██║╚██╔╝██║
+██████╔╝╚██████╔╝╚██████╔╝██║  ██╗╚███╔███╔╝╚██████╔╝██║  ██║██║ ╚═╝ ██║
+╚═════╝  ╚═════╝  ╚═════╝ ╚═╝  ╚═╝ ╚══╝╚══╝  ╚═════╝ ╚═╝  ╚═╝╚═╝     ╚═╝
+`
 	fmt.Println(asciiLogo)
 
 	fmt.Printf("%s📄 Source:%s %s\n", Cyan, Reset, source)
 	fmt.Printf("%s📝 Sentences:%s %d\n", Cyan, Reset, res.sentenceCnt)
 	fmt.Printf("%s🔤 Words:%s %d\n", Cyan, Reset, res.wordCnt)
+	uniqueWords := 0
+	for ng := range res.ngrams {
+		if !strings.Contains(ng, " ") {
+			uniqueWords++
+		}
+	}
+	lexicalDiversity := 0.0
+	if res.wordCnt > 0 {
+		lexicalDiversity = float64(uniqueWords) / float64(res.wordCnt)
+	}
+	fmt.Printf("%s🧠 Unique Words:%s %d\n", Cyan, Reset, uniqueWords)
+	fmt.Printf("%s📈 Lexical Diversity:%s %.4f\n", Cyan, Reset, lexicalDiversity)
 
 	// Top n-grams
-	type kv struct{ Key string; Val int }
+	type kv struct {
+		Key string
+		Val int
+	}
 	var arr []kv
 	for k, v := range res.ngrams {
 		arr = append(arr, kv{k, v})
@@ -355,7 +518,7 @@ func report(res partialResult, topN, maxN int, source string) {
 	sort.Slice(res.strongSents, func(i, j int) bool {
 		return res.strongSents[i].score > res.strongSents[j].score
 	})
-	fmt.Printf("\n%s💪 Top 10 Strongest Sentences:%s\n", Bold+Cyan, Reset)
+	fmt.Printf("\n%s💪 Top 10 Phonetically Strongest Sentences:%s\n", Bold+Cyan, Reset)
 	for i := 0; i < len(res.strongSents) && i < 10; i++ {
 		fmt.Printf("  %d) [%s%d%s] %s\n", i+1, Magenta, res.strongSents[i].score, Reset, res.strongSents[i].text)
 	}
@@ -376,7 +539,7 @@ func report(res partialResult, topN, maxN int, source string) {
 
 	// Phonetic details for top words
 	fmt.Printf("\n%s🎶 Phonetic Notes (sample top words):%s\n", Bold+Cyan, Reset)
-	for i := 0; i < len(arr) && i < 10; i++ {
+	for i := 0; i < len(arr) && i < topN; i++ {
 		word := arr[i].Key
 		score, vowels := scoreWord(word)
 		fmt.Printf("Word: %s (score=%s%d%s)\n", word, Magenta, score, Reset)
@@ -396,17 +559,19 @@ func report(res partialResult, topN, maxN int, source string) {
 func main() {
 	var textPath, pdfPath string
 	var topN, workers, ngrams int
+	var noColor bool
 
 	rootCmd := &cobra.Command{
-		Use:   "bookworm",
-		Short: "📚 Advanced Text + Phonetic Analyzer",
+		Use:     "bookworm",
+		Version: "0.2.0",
+		Short:   "📚 Advanced Text + Phonetic Analyzer",
 		Long: `📚 Bookworm: Deep Text, N-gram & Phonetic Analysis
 
 Features:
   🔹 Extract unigrams, bigrams, trigrams (--ngrams)
   🔹 Show most frequent n-grams (--top N)
   🔹 Extract ❓ questions
-  🔹 Rank 💪 strongest sentences
+  🔹 Rank 💪 phonetically strongest sentences
   🔹 List 🔠 proper nouns
   🔹 Map vowels → 🎶 formants → notes (432Hz, 444Hz)
   🔹 Works with 📄 text & 📑 PDFs (parallelized)
@@ -418,6 +583,19 @@ Examples:
   ▶ bookworm --text speech.txt --output json
 `,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			useColor = !noColor
+			if !useColor {
+				Reset, Bold, Red, Green, Yellow, Blue, Magenta, Cyan = "", "", "", "", "", "", "", ""
+			}
+			if topN <= 0 {
+				return fmt.Errorf("--top must be greater than 0")
+			}
+			if ngrams <= 0 {
+				return fmt.Errorf("--ngrams must be greater than 0")
+			}
+			if outputFormat != "text" && outputFormat != "json" && outputFormat != "csv" {
+				return fmt.Errorf("--output must be one of: text, json, csv")
+			}
 			if textPath == "" && pdfPath == "" {
 				return fmt.Errorf("please provide either --text or --pdf")
 			}
@@ -453,7 +631,7 @@ Examples:
 	rootCmd.Flags().IntVar(&workers, "workers", 0, "⚡ PDF workers (default=GOMAXPROCS)")
 	rootCmd.Flags().IntVar(&ngrams, "ngrams", 3, "🔗 Max n-gram size (1=words, 2=bigrams, 3=trigrams)")
 	rootCmd.Flags().BoolVar(&filterStopwords, "no-stopwords", true, "🚫 Remove stopwords (default true)")
-	rootCmd.Flags().BoolVar(&useColor, "no-color", false, "Disable colored output")
+	rootCmd.Flags().BoolVar(&noColor, "no-color", false, "Disable colored output")
 	rootCmd.Flags().StringVar(&outputFormat, "output", "text", "Output format: text|json|csv")
 
 	if err := rootCmd.Execute(); err != nil {
@@ -461,4 +639,3 @@ Examples:
 		os.Exit(1)
 	}
 }
-

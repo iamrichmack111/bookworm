@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Format check
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Build
+        run: go build -o bookworm .
+      - name: Smoke test
+        run: |
+          printf 'What is Bookworm? Bookworm analyzes text. Go is fast.' > smoke.txt
+          ./bookworm --text smoke.txt --ngrams 2 --top 3 --no-color --output json | grep '"questions"'
