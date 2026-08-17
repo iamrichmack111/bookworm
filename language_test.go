@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -96,5 +97,47 @@ func TestMarshalJSONSortsStrongSentencesDescending(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("expected scores %v, got %v", want, got)
 		}
+	}
+}
+
+func TestScannedPDFDetection(t *testing.T) {
+	res, err := processPDF("testdata/scanned.pdf", 1, 1)
+	if err == nil {
+		t.Fatalf("expected scanned/image-only PDF detection error, got result: %#v", res)
+	}
+	if !strings.Contains(err.Error(), "no extractable text") {
+		t.Fatalf("unexpected scanned PDF error: %v", err)
+	}
+}
+
+func TestScannedPDFOCRFallback(t *testing.T) {
+	if _, err := exec.LookPath("pdftoppm"); err != nil {
+		t.Skip("pdftoppm not installed")
+	}
+	if _, err := exec.LookPath("tesseract"); err != nil {
+		t.Skip("tesseract not installed")
+	}
+
+	filterStopwords = false
+
+	res, err := processPDFWithOCR("testdata/scanned.pdf", 1)
+	if err != nil {
+		t.Fatalf("OCR failed: %v", err)
+	}
+
+	if res.wordCnt == 0 {
+		t.Fatal("OCR returned zero words")
+	}
+
+	foundQuestion := false
+	for _, q := range res.questions {
+		if strings.Contains(q, "scanned PDF detection work?") {
+			foundQuestion = true
+			break
+		}
+	}
+
+	if !foundQuestion {
+		t.Fatalf("expected OCR question not recovered: %#v", res.questions)
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -302,6 +304,97 @@ func mergeResults(results []partialResult) partialResult {
 }
 
 // ---------------- File Handling ----------------
+// processPDFWithOCR renders image-only PDF pages and sends them
+// through Tesseract before using Bookworm's normal text pipeline.
+func processPDFWithOCR(path string, maxN int) (partialResult, error) {
+	if _, err := exec.LookPath("pdftoppm"); err != nil {
+		return partialResult{}, fmt.Errorf(
+			"OCR unavailable: pdftoppm not found; install Poppler and retry",
+		)
+	}
+
+	if _, err := exec.LookPath("tesseract"); err != nil {
+		return partialResult{}, fmt.Errorf(
+			"OCR unavailable: tesseract not found; install Tesseract and retry",
+		)
+	}
+
+	dir, err := os.MkdirTemp("", "bookworm-ocr-*")
+	if err != nil {
+		return partialResult{}, fmt.Errorf("create OCR temp directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
+
+	prefix := filepath.Join(dir, "page")
+
+	render := exec.Command(
+		"pdftoppm",
+		"-png",
+		"-r", "200",
+		path,
+		prefix,
+	)
+
+	if out, err := render.CombinedOutput(); err != nil {
+		return partialResult{}, fmt.Errorf(
+			"render PDF for OCR: %w: %s",
+			err,
+			strings.TrimSpace(string(out)),
+		)
+	}
+
+	images, err := filepath.Glob(prefix + "-*.png")
+	if err != nil {
+		return partialResult{}, fmt.Errorf("find OCR pages: %w", err)
+	}
+
+	if len(images) == 0 {
+		return partialResult{}, fmt.Errorf(
+			"OCR rendering produced no page images",
+		)
+	}
+
+	sort.Strings(images)
+
+	parts := make([]partialResult, 0, len(images))
+
+	for _, image := range images {
+		cmd := exec.Command(
+			"tesseract",
+			image,
+			"stdout",
+			"-l", "eng",
+			"--psm", "3",
+			"quiet",
+		)
+
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return partialResult{}, fmt.Errorf(
+				"OCR failed for %s: %w: %s",
+				filepath.Base(image),
+				err,
+				strings.TrimSpace(string(out)),
+			)
+		}
+
+		text := strings.TrimSpace(string(out))
+		if text == "" {
+			continue
+		}
+
+		parts = append(parts, processTextChunk(text, maxN))
+	}
+
+	if len(parts) == 0 {
+		return partialResult{}, fmt.Errorf(
+			"OCR completed but no readable text was recognized",
+		)
+	}
+
+	return mergeResults(parts), nil
+}
+
 func processPDF(path string, workers, maxN int) (partialResult, error) {
 	f, r, err := pdf.Open(path)
 	if err != nil {
@@ -560,6 +653,7 @@ func main() {
 	var textPath, pdfPath string
 	var topN, workers, ngrams int
 	var noColor bool
+	var ocr bool
 
 	rootCmd := &cobra.Command{
 		Use:     "bookworm",
@@ -617,7 +711,22 @@ Examples:
 				}
 				res, err = processPDF(pdfPath, workers, ngrams)
 				if err != nil {
-					return err
+					if !ocr {
+						return fmt.Errorf(
+							"%w; PDF may be scanned/image-only; rerun with --ocr",
+							err,
+						)
+					}
+
+					fmt.Fprintln(
+						os.Stderr,
+						"⚠️  Native PDF extraction found no text; attempting Tesseract OCR...",
+					)
+
+					res, err = processPDFWithOCR(pdfPath, ngrams)
+					if err != nil {
+						return err
+					}
 				}
 				report(res, topN, ngrams, pdfPath)
 			}
@@ -627,6 +736,7 @@ Examples:
 
 	rootCmd.Flags().StringVar(&textPath, "text", "", "📄 Path to text file")
 	rootCmd.Flags().StringVar(&pdfPath, "pdf", "", "📄 Path to PDF file")
+	rootCmd.Flags().BoolVar(&ocr, "ocr", false, "OCR scanned/image-only PDFs with Tesseract")
 	rootCmd.Flags().IntVar(&topN, "top", 20, "🔥 Top results to display")
 	rootCmd.Flags().IntVar(&workers, "workers", 0, "⚡ PDF workers (default=GOMAXPROCS)")
 	rootCmd.Flags().IntVar(&ngrams, "ngrams", 3, "🔗 Max n-gram size (1=words, 2=bigrams, 3=trigrams)")
