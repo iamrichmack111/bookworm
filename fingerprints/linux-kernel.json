@@ -1,0 +1,34 @@
+{
+  "bookworm_version": "0.3",
+  "name": "Linux Kernel",
+  "source": "/tmp/linux-kernel.txt",
+  "corpus": {
+    "words": 384000,
+    "sentences": 21208
+  },
+  "lexical": {
+    "mean_word_length": 4.744393229166667,
+    "mean_sentence_length": 18.106374952847982,
+    "long_word_pct": 14.955468750000001,
+    "unique_words": 7352,
+    "raw_unique_word_pct": 1.9145833333333333,
+    "hapax_pct": 25.43525571273123,
+    "mattr_100": 0.6080839070489528,
+    "question_density": 0.3677857412297246
+  },
+  "rhythmic": {
+    "syllables_per_word": 1.5858699017205464,
+    "known_stresses_per_word": 0.8357540451615811,
+    "stress_per_known_syllable": 0.5350649069588772
+  },
+  "phonetic": {
+    "f1_hz": 523.697085705366,
+    "f2_hz": 1515.859065493239,
+    "f3_hz": 2434.0787963752173
+  },
+  "quality": {
+    "pronunciation_coverage_pct": 92.44583333333334,
+    "estimated_words": 26166,
+    "excluded_noise_words": 2842
+  }
+}

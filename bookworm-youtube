@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+
+import sys, re, json, math, html, shutil, subprocess, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PYTHON = ROOT / ".venv/bin/python"
+ANALYZER = "bookworm_py.analyze"
+
+if not PYTHON.exists():
+    sys.exit("ERROR: ~/bookworm/.venv/bin/python not found")
+
+if not shutil.which("yt-dlp"):
+    sys.exit("ERROR: yt-dlp not found")
+
+args = sys.argv[1:]
+audio_mode = "--audio" in args
+urls = [x for x in args if x != "--audio"]
+
+if not urls or any(x in ("-h", "--help") for x in urls):
+    print("""
+BOOKWORM YOUTUBE
+
+Usage:
+  ./bookworm-youtube URL
+  ./bookworm-youtube URL1 URL2
+  ./bookworm-youtube URL1 URL2 URL3 ...
+  ./bookworm-youtube --audio URL
+  ./bookworm-youtube --audio URL1 URL2 ...
+
+One URL:
+  Downloads transcript and runs full Bookworm analysis.
+
+Two or more:
+  Downloads each transcript and generates a comparison table.
+
+--audio:
+  Also generates a Bookworm MP3 sonification for each transcript.
+  The MP3 represents the modeled text fingerprint, not the original
+  speaker's recorded voice.
+""")
+    raise SystemExit(0)
+
+
+def band(x):
+    if x < 4: return "DELTA"
+    if x < 8: return "THETA"
+    if x < 13: return "ALPHA"
+    if x < 30: return "BETA"
+    if x <= 100: return "GAMMA"
+    return "OUTSIDE"
+
+
+def note(x):
+    if not x:
+        return "N/A"
+    n = round(69 + 12 * math.log2(x / 440))
+    names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
+    return f"{names[n % 12]}{n // 12 - 1}"
+
+
+def clean_vtt(src, dst):
+    text = src.read_text(errors="ignore")
+    out = []
+    last = None
+
+    for line in text.splitlines():
+        line = re.sub(r"<[^>]+>", "", line).strip()
+
+        if (
+            not line
+            or line == "WEBVTT"
+            or "-->" in line
+            or line.startswith(("Kind:", "Language:", "NOTE"))
+            or re.fullmatch(r"\d+", line)
+        ):
+            continue
+
+        line = html.unescape(line)
+        line = re.sub(r"\s+", " ", line).strip()
+
+        if line and line != last:
+            out.append(line)
+            last = line
+
+    dst.write_text("\n".join(out) + "\n")
+
+
+def get_video(url, work, index, audio_mode=False):
+    folder = work / f"video-{index:02d}"
+    folder.mkdir()
+
+    # Metadata/title first.
+    meta = subprocess.run(
+        ["yt-dlp", "--skip-download",
+         "--print", "%(id)s\t%(title)s",
+         "--no-playlist", url],
+        capture_output=True, text=True
+    )
+
+    if meta.returncode != 0:
+        sys.exit(f"ERROR reading video metadata:\n{meta.stderr}")
+
+    line = meta.stdout.strip().splitlines()[-1]
+    video_id, title = line.split("\t", 1)
+
+    print(f"\n📺 [{index}] {title}")
+    print(f"    {video_id}")
+
+    template = str(folder / "video.%(ext)s")
+
+    cmd = [
+        "yt-dlp",
+        "--skip-download",
+        "--no-playlist",
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs", "en.*,en",
+        "--sub-format", "vtt",
+        "-o", template,
+        url
+    ]
+
+    result = subprocess.run(cmd)
+
+    if result.returncode != 0:
+        sys.exit(f"ERROR: yt-dlp failed for {title}")
+
+    candidates = list(folder.glob("*.vtt"))
+
+    if not candidates:
+        sys.exit(
+            f"ERROR: No English transcript downloaded for:\n{title}\n{url}"
+        )
+
+    # Prefer original English, then normal English, then another English variant.
+    def rank(p):
+        name = p.name.lower()
+        if ".en-orig." in name:
+            return 0
+        if ".en." in name:
+            return 1
+        return 2
+
+    vtt = sorted(candidates, key=rank)[0]
+
+    transcript = folder / "transcript.txt"
+    clean_vtt(vtt, transcript)
+
+    if transcript.stat().st_size == 0:
+        sys.exit(f"ERROR: Transcript is empty for {title}")
+
+    words = len(transcript.read_text(errors="ignore").split())
+    print(f"    Transcript: {words:,} words")
+
+    analyzer_cmd = [
+        str(PYTHON), "-m", ANALYZER,
+        str(transcript),
+        "--json"
+    ]
+
+    audio_path = None
+
+    if audio_mode:
+        audio_path = ROOT / f"bookworm-youtube-{video_id}.mp3"
+        analyzer_cmd.extend(["--mp3", str(audio_path)])
+
+    proc = subprocess.run(
+        analyzer_cmd,
+        capture_output=True,
+        text=True
+    )
+
+    if proc.returncode != 0:
+        print(proc.stderr)
+        sys.exit(f"ERROR: Bookworm analysis failed for {title}")
+
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        print(proc.stdout)
+        sys.exit(f"ERROR: Invalid Bookworm JSON for {title}")
+
+    data["_title"] = title
+    data["_video_id"] = video_id
+    data["_url"] = url
+    data["_audio_path"] = str(audio_path) if audio_path else None
+
+    if audio_path:
+        print(f"    Sonification: {audio_path.name}")
+
+    return data
+
+
+def print_single(d):
+    a = d["acoustic"]
+    l = d["lexical"]
+
+    print("\n" + "=" * 68)
+    print("                    BOOKWORM YOUTUBE")
+    print("=" * 68)
+
+    print(d["_title"])
+    print()
+
+    print(f"Words:                    {d['words']:,}")
+    print(f"Sentences:                {d['sentences']:,}")
+    print(f"Questions:                {len(d['questions']):,}")
+    print(f"MATTR:                    {l['mattr']:.3f}")
+    print(f"Mean sentence length:     {l['mean_sentence_length']:.2f}")
+
+    print()
+    print("🎵 SOUND & RHYTHM")
+    print(f"F1:                       {a['f1']:.2f} Hz → {note(a['f1'])}")
+    print(f"F2:                       {a['f2']:.2f} Hz → {note(a['f2'])}")
+    print(f"F3:                       {a['f3']:.2f} Hz → {note(a['f3'])}")
+    print(f"Syllable rhythm:          {a['syllable_hz']:.2f} Hz")
+    print(f"Syllable band:            {band(a['syllable_hz'])}")
+    print(f"Stress rhythm:            {a['stress_hz']:.2f} Hz")
+    print(f"Stress band:              {band(a['stress_hz'])}")
+    print(
+        f"Combined rhythm:          "
+        f"{band(a['syllable_hz'])}/{band(a['stress_hz'])}"
+    )
+    print(f"Pronunciation coverage:   {a['coverage']:.2f}%")
+
+    print()
+    print("DELTA/THETA/etc. are numerical frequency comparisons, not EEG.")
+    print("=" * 68)
+
+
+def print_multi(items):
+    print("\n" + "=" * 105)
+    print("                           BOOKWORM YOUTUBE COMPARISON")
+    print("=" * 105)
+
+    headers = [f"VIDEO {i+1}" for i in range(len(items))]
+
+    width = 17
+    print(f"{'METRIC':<28}", end="")
+    for h in headers:
+        print(f"{h:>{width}}", end="")
+    print()
+
+    print("-" * (28 + width * len(items)))
+
+    def values(label, vals):
+        print(f"{label:<28}", end="")
+        for x in vals:
+            print(f"{str(x):>{width}}", end="")
+        print()
+
+    values("Words", [f"{d['words']:,}" for d in items])
+    values("Sentences", [f"{d['sentences']:,}" for d in items])
+    values("Questions", [f"{len(d['questions']):,}" for d in items])
+
+    values("MATTR", [
+        f"{d['lexical']['mattr']:.3f}" for d in items
+    ])
+
+    values("Mean sentence length", [
+        f"{d['lexical']['mean_sentence_length']:.2f}" for d in items
+    ])
+
+    values("F1 Hz", [
+        f"{d['acoustic']['f1']:.2f}" for d in items
+    ])
+
+    values("F1 note", [
+        note(d["acoustic"]["f1"]) for d in items
+    ])
+
+    values("F2 Hz", [
+        f"{d['acoustic']['f2']:.2f}" for d in items
+    ])
+
+    values("F2 note", [
+        note(d["acoustic"]["f2"]) for d in items
+    ])
+
+    values("F3 Hz", [
+        f"{d['acoustic']['f3']:.2f}" for d in items
+    ])
+
+    values("F3 note", [
+        note(d["acoustic"]["f3"]) for d in items
+    ])
+
+    values("Syllable rhythm Hz", [
+        f"{d['acoustic']['syllable_hz']:.2f}" for d in items
+    ])
+
+    values("Syllable band", [
+        band(d["acoustic"]["syllable_hz"]) for d in items
+    ])
+
+    values("Stress rhythm Hz", [
+        f"{d['acoustic']['stress_hz']:.2f}" for d in items
+    ])
+
+    values("Stress band", [
+        band(d["acoustic"]["stress_hz"]) for d in items
+    ])
+
+    values("Combined", [
+        band(d["acoustic"]["syllable_hz"]) + "/" +
+        band(d["acoustic"]["stress_hz"])
+        for d in items
+    ])
+
+    values("Syllables / word", [
+        f"{d['acoustic']['syllables_per_word']:.3f}"
+        for d in items
+    ])
+
+    values("Stress / syllable", [
+        f"{d['acoustic']['stress_per_known_syllable']:.3f}"
+        for d in items
+    ])
+
+    values("Coverage %", [
+        f"{d['acoustic']['coverage']:.2f}"
+        for d in items
+    ])
+
+    print("=" * 105)
+
+    print("\nVIDEOS")
+    for i, d in enumerate(items, 1):
+        print(f"{i}. {d['_title']} [{d['_video_id']}]")
+
+    print("\nDELTA/THETA/etc. = numerical rhythm ranges, NOT EEG.")
+
+
+with tempfile.TemporaryDirectory(prefix="bookworm-youtube-") as td:
+    work = Path(td)
+
+    print(f"📚 Bookworm YouTube — analyzing {len(urls)} video(s)")
+
+    results = [
+        get_video(url, work, i, audio_mode)
+        for i, url in enumerate(urls, 1)
+    ]
+
+    if len(results) == 1:
+        print_single(results[0])
+    else:
+        print_multi(results)

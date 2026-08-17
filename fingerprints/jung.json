@@ -1,0 +1,34 @@
+{
+  "bookworm_version": "0.3",
+  "name": "Jung",
+  "source": "/tmp/jung.txt",
+  "corpus": {
+    "words": 156733,
+    "sentences": 8826
+  },
+  "lexical": {
+    "mean_word_length": 4.509203549986283,
+    "mean_sentence_length": 17.758101065035124,
+    "long_word_pct": 14.476211136135978,
+    "unique_words": 12416,
+    "raw_unique_word_pct": 7.9217522793540605,
+    "hapax_pct": 45.72326030927835,
+    "mattr_100": 0.7016634319496405,
+    "question_density": 3.648311806027646
+  },
+  "rhythmic": {
+    "syllables_per_word": 1.5114587192294426,
+    "known_stresses_per_word": 0.863045738045738,
+    "stress_per_known_syllable": 0.5809549633076472
+  },
+  "phonetic": {
+    "f1_hz": 527.1080361342609,
+    "f2_hz": 1513.4401311088895,
+    "f3_hz": 2454.856482602507
+  },
+  "quality": {
+    "pronunciation_coverage_pct": 98.20522799920884,
+    "estimated_words": 2642,
+    "excluded_noise_words": 171
+  }
+}

@@ -6,3 +6,6 @@ bookworm-v03
 fingerprints/validation/
 __pycache__/
 *.pyc
+
+# Local development backups
+bookworm-youtube.bak

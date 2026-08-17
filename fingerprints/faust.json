@@ -1,0 +1,34 @@
+{
+  "bookworm_version": "0.3",
+  "name": "Faust",
+  "source": "/tmp/faust.txt",
+  "corpus": {
+    "words": 94087,
+    "sentences": 7924
+  },
+  "lexical": {
+    "mean_word_length": 4.2411385207308125,
+    "mean_sentence_length": 11.873674911660778,
+    "long_word_pct": 8.1605322733215,
+    "unique_words": 10166,
+    "raw_unique_word_pct": 10.804893343394943,
+    "hapax_pct": 48.41628959276018,
+    "mattr_100": 0.7687115376431034,
+    "question_density": 11.15598182735992
+  },
+  "rhythmic": {
+    "syllables_per_word": 1.3381113884089504,
+    "known_stresses_per_word": 0.89070058932184,
+    "stress_per_known_syllable": 0.6902366082459295
+  },
+  "phonetic": {
+    "f1_hz": 515.4929013825206,
+    "f2_hz": 1515.3348459431038,
+    "f3_hz": 2453.4485018729956
+  },
+  "quality": {
+    "pronunciation_coverage_pct": 96.66797751017675,
+    "estimated_words": 2810,
+    "excluded_noise_words": 325
+  }
+}

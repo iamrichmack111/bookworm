@@ -1,0 +1,34 @@
+{
+  "bookworm_version": "0.3",
+  "name": "Vitruvius",
+  "source": "pg20239.txt",
+  "corpus": {
+    "words": 101884,
+    "sentences": 5104
+  },
+  "lexical": {
+    "mean_word_length": 4.516921204507087,
+    "mean_sentence_length": 19.961598746081506,
+    "long_word_pct": 12.850889246594166,
+    "unique_words": 8017,
+    "raw_unique_word_pct": 7.86875269914805,
+    "hapax_pct": 36.9589622053137,
+    "mattr_100": 0.6608287075698778,
+    "question_density": 0.17633228840125392
+  },
+  "rhythmic": {
+    "syllables_per_word": 1.4560378490562327,
+    "known_stresses_per_word": 0.8222120518688024,
+    "stress_per_known_syllable": 0.5842089289069388
+  },
+  "phonetic": {
+    "f1_hz": 531.5235939674544,
+    "f2_hz": 1487.1688786997922,
+    "f3_hz": 2442.4554855955134
+  },
+  "quality": {
+    "pronunciation_coverage_pct": 96.50681166817165,
+    "estimated_words": 3342,
+    "excluded_noise_words": 217
+  }
+}
